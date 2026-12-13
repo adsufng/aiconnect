@@ -7,7 +7,7 @@ import type { ReactNode } from 'react';
 import type { AiConnect, ConnectionState } from '@tensorpass/aiconnect';
 import { ConnectModal } from './ConnectModal.tsx';
 import { builtInFailureMessages, builtInMessages } from './messages.ts';
-import type { FailureMessages, Locale, ModuleMessages, PickerMessages } from './messages.ts';
+import type { FailureMessages, ModuleMessages, PickerMessages } from './messages.ts';
 import { ModuleCopyContext, moduleCopyOf } from './ModuleCopyContext.ts';
 import { builtInWebMessages } from './webAccountMessages.ts';
 import type { WebAccountMessages } from './webAccountMessages.ts';
@@ -16,7 +16,7 @@ interface AiConnectContextValue {
   client: AiConnect;
   state: ConnectionState;
   // The page's language, which also formats prices and numbers.
-  locale: Locale;
+  locale: string;
   messages: PickerMessages;
   moduleMessages: ModuleMessages;
   webMessages: WebAccountMessages;
@@ -34,7 +34,8 @@ const SERVER_STATE: ConnectionState = { status: 'checking' };
 
 export interface AiConnectProviderProps {
   client: AiConnect;
-  locale?: Locale;
+  // The page's BCP 47 language tag for prices, file sizes and dictation, including languages the site supplies.
+  locale?: string;
   messages?: PickerMessages;
   moduleMessages?: ModuleMessages;
   webMessages?: WebAccountMessages;
@@ -65,14 +66,15 @@ export function AiConnectProvider(props: AiConnectProviderProps) {
   const value = useMemo(() => ({
     client,
     state,
-    ...copy,
-    messages: messages ?? builtInMessages[locale],
-    webMessages: webMessages ?? builtInWebMessages[locale],
-    failureMessages: failureMessages ?? builtInFailureMessages[locale],
+    locale: copy.locale,
+    moduleMessages: copy.moduleMessages,
+    messages: messages ?? builtInMessages[copy.messageLocale],
+    webMessages: webMessages ?? builtInWebMessages[copy.messageLocale],
+    failureMessages: failureMessages ?? builtInFailureMessages[copy.messageLocale],
     isPickerOpen,
     openPicker,
     closePicker,
-  }), [client, state, copy, messages, webMessages, failureMessages, locale, isPickerOpen, openPicker, closePicker]);
+  }), [client, state, copy, messages, webMessages, failureMessages, isPickerOpen, openPicker, closePicker]);
 
   return (
     <ModuleCopyContext.Provider value={copy}>

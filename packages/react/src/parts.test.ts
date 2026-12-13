@@ -32,7 +32,10 @@ registerHooks({
 
 const parts = await import('./parts.ts');
 const loadedByParts = [...loaded];
-const { AiConnectProvider } = await import('./AiConnectProvider.tsx');
+const { AiConnectProvider, useAiConnect } = await import('./AiConnectProvider.tsx');
+const { builtInMessages, builtInFailureMessages } = await import('./messages.ts');
+const { builtInWebMessages } = await import('./webAccountMessages.ts');
+const { priceText } = await import('./modules/parts/planPrice.ts');
 
 const NO_ACTION = () => undefined;
 const NO_LINKS = () => false;
@@ -75,9 +78,36 @@ test('PartsProvider answers in English without a language, and a host\'s word re
   assert.ok(page.includes('aria-label="Go"') && page.includes('Thinking'), page);
 });
 
+test('PartsProvider uses the built in language of a regional tag under the host\'s own words', () => {
+  const page = hostPage({ locale: 'fr-CA', moduleMessages: { send: 'Go' } });
+  assert.ok(page.includes('aria-label="Go"') && page.includes(builtInModuleMessages.fr.thinking), page);
+});
+
+// The provider reads the client's state and listens to it, which is all this client has.
+const client = { state: { status: 'checking' }, subscribe: () => NO_ACTION } as unknown as AiConnect;
+
+test('a site can name the language of its own messages for prices and file sizes', () => {
+  const messages = { ...builtInMessages.en, title: 'KI verbinden' };
+  function Price() {
+    const copy = useAiConnect();
+    assert.equal(copy.messages.title, messages.title);
+    assert.equal(copy.moduleMessages, builtInModuleMessages.en);
+    assert.equal(copy.webMessages, builtInWebMessages.en);
+    assert.equal(copy.failureMessages, builtInFailureMessages.en);
+    return priceText({ amount: 1250, currency: 'EUR' }, copy.locale);
+  }
+  const page = renderToStaticMarkup(createElement(AiConnectProvider, {
+    client, messages, locale: 'de-DE',
+    children: [
+      createElement(Price, { key: 'price' }),
+      createElement(parts.AttachmentChip, { key: 'file', kind: 'text', name: 'file.txt', size: 1.5 * 1024 * 1024 }),
+    ],
+  }));
+  assert.match(page, /12,50\s*€/);
+  assert.match(page, /1,5\s*MB/);
+});
+
 test('AiConnectProvider gives the parts the same words, so the modules draw them as before', () => {
-  // The provider reads the client's state and listens to it, which is all this client has.
-  const client = { state: { status: 'checking' }, subscribe: () => NO_ACTION } as unknown as AiConnect;
   const page = renderToStaticMarkup(
     createElement(AiConnectProvider, { client, locale: 'he', children: conversation(false) }),
   );

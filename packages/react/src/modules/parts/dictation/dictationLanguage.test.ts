@@ -11,3 +11,10 @@ test('falls to the language\'s most spoken region without one', () => {
   assert.equal(dictationLanguage('fr', ['en-US', 'fr']), 'fr-FR');
   assert.equal(dictationLanguage('zh', []), 'zh-CN');
 });
+
+test('dictation keeps the region the site names and finds one for a bare language', () => {
+  assert.equal(dictationLanguage('de-DE', ['de-AT']), 'de-DE');
+  assert.equal(dictationLanguage('fr-CA', ['fr-FR']), 'fr-CA');
+  assert.equal(dictationLanguage('es', ['en-US', 'es-MX']), 'es-MX');
+  assert.equal(dictationLanguage('ja', ['en-US']), 'ja');
+});

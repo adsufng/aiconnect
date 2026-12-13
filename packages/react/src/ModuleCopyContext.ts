@@ -8,18 +8,30 @@ import type { ModuleMessages } from './moduleMessages.ts';
 import type { Locale } from './pickerMessages.ts';
 
 export interface ModuleCopy {
-  // The page's language, which also formats sizes and numbers.
-  locale: Locale;
+  // The full tag formats sizes and prices and sets the language of dictation.
+  locale: string;
+  messageLocale: Locale;
   moduleMessages: ModuleMessages;
 }
 
 export const ModuleCopyContext = createContext<ModuleCopy | null>(null);
 
-// The copy of a language, which is English when the host names none. The words the host sets replace the
-// built in ones of that language.
-export function moduleCopyOf(locale: Locale = 'en', overrides?: Partial<ModuleMessages>): ModuleCopy {
-  const builtIn = builtInModuleMessages[locale];
-  return { locale, moduleMessages: overrides ? { ...builtIn, ...overrides } : builtIn };
+// A site can supply words in any language. Only the built in words fall back to English.
+export function moduleCopyOf(tag = 'en', overrides?: Partial<ModuleMessages>): ModuleCopy {
+  let locale: Intl.Locale;
+  try {
+    locale = new Intl.Locale(tag);
+  } catch {
+    locale = new Intl.Locale('en');
+  }
+  const language = locale.language;
+  const messageLocale = Object.hasOwn(builtInModuleMessages, language) ? language as Locale : 'en';
+  const builtIn = builtInModuleMessages[messageLocale];
+  return {
+    locale: locale.toString(),
+    messageLocale,
+    moduleMessages: overrides ? { ...builtIn, ...overrides } : builtIn,
+  };
 }
 
 export function useModuleCopy(): ModuleCopy {

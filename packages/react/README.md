@@ -15,13 +15,19 @@ import '@tensorpass/aiconnect-react/styles.css';
 
 `credit` draws the TensorPass mark and the line "AI features powered by TensorPass" under the question box, in the page's language, and leaves it out inside the TensorPass app's own browser (`client.walletHost` is `'app'`); a page in Chrome on Android that the app answers over the local connection (`'local'`) keeps it. `footer` adds your own line beside it.
 
+## Languages
+
+`AiConnectProvider` and `PartsProvider` take a BCP 47 language tag in `locale`. For example, a site with German `messages`, `moduleMessages`, `webMessages` and `failureMessages` can set `locale="de-DE"` for prices, file sizes and dictation. A bare language such as `de` lets dictation use the visitor's browser region when it matches.
+
+The built in words come from the language of the tag, so `fr-CA` uses French. A language without built in words uses English for any messages the site leaves out. The `Locale` type names the five built in languages (`en`, `fr`, `he`, `ar` and `zh`).
+
 ## Conversation parts without a client
 
 `@tensorpass/aiconnect-react/parts` exports the parts the modules draw a conversation with, for a host that renders a conversation in its own React pages, such as the TensorPass app. The host supplies the turns and the callbacks. The parts need no `AiConnect` client and no `AiConnectProvider`.
 
 | Export | What it draws |
 | --- | --- |
-| `PartsProvider` | The words of the parts and the element they stand in. It takes `locale` (`en`, `fr`, `he`, `ar` or `zh`, English by default), `moduleMessages` with the words you replace, and `className`. |
+| `PartsProvider` | The words of the parts and the element they stand in. It takes `locale` (English by default), `moduleMessages` with the words you replace, and `className`. |
 | `Composer` | The question box with its send and Stop buttons. `onSend` receives the question and its files. |
 | `TurnBody` | What a turn shows under its question: the tools as they run, the thinking line, the answer and your result cards. |
 | `AnswerText`, `ToolActivityList` | The answer's Markdown and the list of tool calls, which `TurnBody` draws together. |

@@ -7,12 +7,11 @@ import { useMemo } from 'react';
 import type { ReactNode } from 'react';
 import { ModuleCopyContext, moduleCopyOf } from '../../ModuleCopyContext.ts';
 import type { ModuleMessages } from '../../moduleMessages.ts';
-import type { Locale } from '../../pickerMessages.ts';
 import { moduleClass } from './moduleClass.ts';
 
 export interface PartsProviderProps {
-  // The host's language. English is the default.
-  locale?: Locale;
+  // The host's BCP 47 language tag for file sizes and dictation. English is the default.
+  locale?: string;
   // The host's own words, each in place of the built in one of the language.
   moduleMessages?: Partial<ModuleMessages>;
   className?: string;
