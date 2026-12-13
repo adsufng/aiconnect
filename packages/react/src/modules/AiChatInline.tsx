@@ -14,7 +14,7 @@ export type AiChatInlineProps = AiModuleProps;
 export function AiChatInline({ ref, ...props }: AiChatInlineProps) {
   const { moduleMessages } = useAiConnect();
   const chat = useModuleChat({ ...props, variant: 'inline' });
-  useModuleHandle(ref, chat.ask);
+  useModuleHandle(ref, chat);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const titleId = useId();
   return (

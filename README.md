@@ -472,7 +472,29 @@ Every chat keeps its conversation for the rest of the tab's visit. On a site whe
 4. The record names the web account that answered, or the wallet. A page whose visitor is connected through another account forgets the conversation and sends that account none of it.
 5. The files the visitor attached are kept as their name and size, without their data, and so are the images your tools returned. A failed answer is left out, and an answer the guards blocked is kept as your safe answer. Past one million characters, the oldest exchanges give way.
 6. The conversation is forgotten when the visitor presses New chat, and when a page that was connected during the visit loses the connection: the visitor signs out of a web account or disconnects your site in the wallet. A page that has not connected yet keeps it and takes it back once it connects. A page that loads while the wallet is locked answers `disconnected` until the visitor unlocks it, and an Android phone answers `noWallet` until the TensorPass app answers the page. The browser keeps `sessionStorage` on disk with the tab, so a tab reopened with Ctrl+Shift+T or Cmd+Shift+T, and a browser that restores its last session, take the conversation back.
-`useAiChat` returns `restored`, true once the page took a conversation back. A turn whose answer failed carries `failed: true`.
+
+`useAiChat` returns `restored`, true once the chat has taken a conversation back. A turn whose answer failed carries `failed: true`.
+
+### Save and restore a conversation in your own storage
+
+Call `saveConversation()` on the object `useAiChat` returns, on a chat module's `ref.current` or on an `<aiconnect-chat>` element. Keep the JSON string it returns for that visitor. To continue the conversation, pass the string unchanged to `restoreConversation()` on a connected chat.
+
+```ts
+const saved = chat.saveConversation();
+if (saved !== null) {
+  await store.save(visitorId, saved);
+}
+
+// Later, when the same visitor chooses that conversation.
+const previous = await store.load(visitorId);
+if (previous && chat.restoreConversation(previous)) {
+  await chat.send('What else would you recommend?'); // With useAiChat.
+}
+```
+
+Saving works even when the browser blocks `sessionStorage`. The same size, file and unfinished answer rules apply as for the tab. The record contains questions, answers and tool results. Only restore records your site saved for this visitor. The account check distinguishes the wallet, OpenRouter and TensorPass. It cannot identify individual visitors.
+
+Restoring replaces the turns and the model's conversation under the receiving chat's `system` and guards. It clears the previous chat's errors and tool approvals. No question is sent or tool run until you ask. A busy chat, a different account or an unreadable record returns `false` and leaves the chat alone. A disconnected or unmounted chat and the search bar return `null` on save and `false` on restore. The tab still keeps its own copy. New chat and sign out leave deletion of your site's copies to you.
 
 ## Theming with the `--aic-*` tokens
 

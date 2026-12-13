@@ -145,7 +145,7 @@ export function AiSearch({ ref, ...props }: AiSearchProps) {
   const bar = useSearchBar(chat);
   // The search field, which the module's controls hand the focus to when they leave.
   const input = useRef<HTMLInputElement>(null);
-  useModuleHandle(ref, bar.search);
+  useModuleHandle(ref, { ...chat, ask: bar.search });
   const started = chat.turns.length > 0 || Boolean(chat.pendingQuestion);
   return (
     <ModuleAnalytics.Provider value={props.analytics}>

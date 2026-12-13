@@ -204,14 +204,39 @@ export function claimConversation(key: string): (() => void) | null {
   return () => claimed.delete(key);
 }
 
-const ROLES = new Set<unknown>(['user', 'assistant', 'tool']);
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+const isCall = (value: unknown): boolean => isRecord(value) && typeof value.id === 'string'
+  && typeof value.name === 'string' && isRecord(value.arguments);
+
+const isActivity = (value: unknown): boolean => isRecord(value) && isCall(value.call)
+  && (value.result === null || typeof value.result === 'string')
+  && value.decide === undefined && value.allowAnyway === undefined;
+
+const isFile = (value: unknown): boolean => isRecord(value) && typeof value.name === 'string'
+  && typeof value.size === 'number' && typeof value.bytes === 'number'
+  && isRecord(value.part) && value.part.url === '' && (value.part.type === 'image' || value.part.type === 'file');
 
 const isTurn = (value: unknown): boolean => isRecord(value) && typeof value.question === 'string'
-  && typeof value.answer === 'string' && Array.isArray(value.tools);
+  && typeof value.answer === 'string' && Array.isArray(value.tools) && value.tools.every(isActivity)
+  && (value.attachments === undefined || (Array.isArray(value.attachments) && value.attachments.every(isFile)));
 
-const isMessage = (value: unknown): boolean => isRecord(value) && ROLES.has(value.role);
+// The writer replaces files and tool images with text. Only the receiving chat supplies a system message.
+function isMessage(value: unknown): boolean {
+  if (!isRecord(value)) {
+    return false;
+  }
+  const { role, content, toolCalls } = value;
+  if (role === 'assistant') {
+    return typeof content === 'string'
+      && (toolCalls === undefined || (Array.isArray(toolCalls) && toolCalls.every(isCall)));
+  }
+  const text = typeof content === 'string' || (Array.isArray(content)
+    && content.every((part) => isRecord(part) && part.type === 'text' && typeof part.text === 'string'));
+  return text && (role === 'user' || (role === 'tool' && typeof value.name === 'string'
+    && typeof value.toolCallId === 'string'));
+}
 
 function isStored(value: unknown): value is StoredConversation {
   return isRecord(value) && value.format === CONVERSATION_FORMAT && typeof value.open === 'boolean'
@@ -220,19 +245,27 @@ function isStored(value: unknown): value is StoredConversation {
     && Array.isArray(value.transcript) && value.transcript.every(isMessage);
 }
 
-// The conversation kept under `key`, or null. One that does not read back is forgotten.
-export function readConversation(key: string, storage: Storage | null = tabStorage()): SavedConversation | null {
-  const text = attempt(() => storage?.getItem(key) ?? null);
-  if (!text) {
+// The same record can come from the tab or from storage the site manages itself.
+export function parseConversation(text: string): SavedConversation | null {
+  if (typeof text !== 'string' || text.length > SAVED_CONVERSATION_LIMIT) {
     return null;
   }
   const stored: unknown = attempt(() => JSON.parse(text));
   if (!isStored(stored)) {
-    forgetSaved(key, storage);
     return null;
   }
   const { turns, transcript, open, account } = stored;
   return { turns, transcript, open, account };
+}
+
+// The conversation kept under `key`, or null. One that does not read back is forgotten.
+export function readConversation(key: string, storage: Storage | null = tabStorage()): SavedConversation | null {
+  const text = attempt(() => storage?.getItem(key) ?? null);
+  const saved = text ? parseConversation(text) : null;
+  if (text && !saved) {
+    forgetSaved(key, storage);
+  }
+  return saved;
 }
 
 // Whether the conversation may go on with `account` answering: the account that answered it, or any account for a

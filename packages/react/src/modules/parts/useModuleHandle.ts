@@ -5,12 +5,14 @@ import { useImperativeHandle } from 'react';
 import type { Ref } from 'react';
 import type { AiModuleHandle } from '../types.ts';
 
-export function useModuleHandle(ref: Ref<AiModuleHandle> | undefined, ask: (question: string) => void,
-  show?: () => void) {
+export function useModuleHandle(ref: Ref<AiModuleHandle> | undefined,
+  { ask, saveConversation, restoreConversation }: AiModuleHandle, show?: () => void) {
   useImperativeHandle(ref, () => ({
+    saveConversation,
+    restoreConversation,
     ask: (question: string) => {
       show?.();
       ask(question);
     },
-  }), [ask, show]);
+  }), [ask, show, saveConversation, restoreConversation]);
 }

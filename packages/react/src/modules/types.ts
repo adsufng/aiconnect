@@ -22,6 +22,10 @@ export interface ToolResultsContext {
 export interface AiModuleHandle {
   // Sends the question as if the visitor had typed it in the module. A module that floats opens first.
   ask: (question: string) => void;
+  // Returns the chat as JSON for the site to keep, or null when disconnected or using the search bar.
+  saveConversation: () => string | null;
+  // Replaces an idle chat on the same account. Returns false if the chat cannot take this record back.
+  restoreConversation: (text: string) => boolean;
 }
 
 export interface AiModuleProps {

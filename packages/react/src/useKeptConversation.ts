@@ -9,14 +9,15 @@
 // Android phone answers `noWallet` until the TensorPass app answers the page. New chat forgets it too.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Dispatch, RefObject, SetStateAction } from 'react';
-import { createChatGuard } from '@tensorpass/aiconnect';
-import type { AiConnect, ChatGuard, ChatMessage, ConnectionState, GuardPolicy } from '@tensorpass/aiconnect';
+import type { RefObject } from 'react';
+import { createApprovalMemory, createChatGuard } from '@tensorpass/aiconnect';
+import type { AiConnect, ChatMessage, ConnectionState, GuardPolicy } from '@tensorpass/aiconnect';
 import {
-  belongsTo, claimConversation, conversationKey, forgetSaved, keptConversation, readConversation, writeConversation,
+  belongsTo, claimConversation, conversationKey, forgetSaved, keptConversation, parseConversation, readConversation,
+  storedText, writeConversation,
 } from './savedConversation.ts';
 import type { ChatVariant, SavedConversation } from './savedConversation.ts';
-import type { ChatTurn } from './useAiChat.ts';
+import type { ChatState } from './useAiChat.ts';
 
 // The states of a page that lost the AI it had: no wallet and no web account, or a wallet that does not connect the
 // site. They forget the conversation only after the page was connected.
@@ -29,11 +30,8 @@ export interface KeptChat {
   client: AiConnect;
   system: string;
   guards?: GuardPolicy;
-  transcript: RefObject<ChatMessage[]>;
-  activeGuard: RefObject<ChatGuard | null>;
-  setGuard: Dispatch<SetStateAction<ChatGuard | null>>;
-  setTurns: Dispatch<SetStateAction<ChatTurn[]>>;
-  running: { turns: ChatTurn[]; busy: boolean };
+  chat: ChatState;
+  left: RefObject<boolean>;
 }
 
 // What the page knows of its conversation: whether it was connected during this visit, and whether this chat holds
@@ -50,29 +48,45 @@ export function useConversationKey(variant: ChatVariant | null, system: string):
   return key;
 }
 
-// Puts a kept conversation back, before any question this page already sent, under this page's instructions. Its
-// guard reads what the visitor wrote and what the tools returned, so the answers taken back draw their links.
-function putBack(saved: SavedConversation, kept: KeptChat): void {
-  kept.transcript.current = [
-    { role: 'system', content: kept.system }, ...saved.transcript, ...kept.transcript.current.slice(1),
-  ];
-  const guard = kept.activeGuard.current ?? createChatGuard(kept.guards);
-  guard.remember(kept.transcript.current);
-  kept.activeGuard.current = guard;
-  kept.setGuard(guard);
-  kept.setTurns((current) => [...saved.turns, ...current]);
+// A late tab restore keeps any question already sent on this page. A conversation the site picks replaces the
+// previous one, including the links its guard remembered and the calls the visitor approved.
+function putBack(saved: SavedConversation, { chat, system, guards }: KeptChat, mode: 'prepend' | 'replace'): void {
+  const replace = mode === 'replace';
+  const messages: ChatMessage[] = [{ role: 'system', content: system }, ...saved.transcript];
+  if (!replace) {
+    messages.push(...chat.transcriptRef.current.slice(1));
+  }
+  const guard = (replace ? null : chat.activeGuardRef.current) ?? createChatGuard(guards);
+  guard.remember(messages);
+  chat.transcriptRef.current = messages;
+  chat.activeGuardRef.current = guard;
+  chat.setGuard(guard);
+  if (replace) {
+    chat.approvalMemoryRef.current = createApprovalMemory();
+    chat.setFailure(null);
+    chat.setTurns(saved.turns);
+  } else {
+    chat.setTurns((current) => [...saved.turns, ...current]);
+  }
 }
 
-// Keeps the conversation with the account that answers it. A page no AI answers keeps nothing, so a conversation
-// forgotten as the visitor disconnected is not written back as the page goes.
-function save(key: string, kept: KeptChat): void {
-  const { state } = kept.client;
+// The tab and the site keep the same exchanges. The open state belongs to this tab alone.
+function snapshot({ client, chat }: KeptChat): SavedConversation | null {
+  const { state } = client;
   if (state.status !== 'connected') {
-    return;
+    return null;
   }
-  const open = readConversation(key)?.open ?? false;
-  const conversation = keptConversation({ ...kept.running, transcript: kept.transcript.current });
-  writeConversation(key, { ...conversation, open, account: state.account ?? null });
+  const conversation = keptConversation({
+    turns: chat.turnsRef.current, busy: chat.abortRef.current !== null, transcript: chat.transcriptRef.current,
+  });
+  return { ...conversation, open: false, account: state.account ?? null };
+}
+
+function save(key: string, kept: KeptChat): void {
+  const saved = snapshot(kept);
+  if (saved) {
+    writeConversation(key, { ...saved, open: readConversation(key)?.open ?? false });
+  }
 }
 
 // Takes back what an earlier page kept under `key`, when the account that answers this page answered it. A
@@ -86,7 +100,7 @@ function takeBack(key: string, state: Extract<ConnectionState, { status: 'connec
     forgetSaved(key);
     return false;
   }
-  putBack(saved, kept);
+  putBack(saved, kept, 'prepend');
   return true;
 }
 
@@ -119,12 +133,12 @@ function useTakeBack(key: string | null, client: AiConnect, latest: RefObject<Ke
       release();
     };
   }, [client, key, latest, connectedRef, ownsRef]);
-  return restored;
+  return { restored, setRestored };
 }
 
 // Keeps the conversation each time an answer ends and as the page goes, once the page took back what an earlier
 // page kept: the empty conversation a page opens with replaces nothing.
-function useSaving(key: string | null, { turns, busy }: KeptChat['running'], latest: RefObject<KeptChat>,
+function useSaving(key: string | null, { turns, busy }: ChatState, latest: RefObject<KeptChat>,
   { connectedRef, ownsRef }: KeptProgress) {
   useEffect(() => {
     if (key && connectedRef.current && ownsRef.current && !busy) {
@@ -141,9 +155,8 @@ function useSaving(key: string | null, { turns, busy }: KeptChat['running'], lat
   }, [key, latest, connectedRef, ownsRef]);
 }
 
-// Keeps the conversation under the chat's key. Returns whether the page took a kept conversation back, for a module
-// to open again where the visitor left it, and `forget`, which New chat calls.
-export function useKeptConversation(kept: KeptChat): { restored: boolean; forget: () => void } {
+// The site can keep its own copy even where the tab's storage is blocked or another chat holds this key.
+export function useKeptConversation(kept: KeptChat) {
   const { key } = kept;
   const connectedRef = useRef(false);
   const ownsRef = useRef(false);
@@ -151,12 +164,36 @@ export function useKeptConversation(kept: KeptChat): { restored: boolean; forget
   useEffect(() => {
     latest.current = kept;
   });
-  const restored = useTakeBack(key, kept.client, latest, { connectedRef, ownsRef });
-  useSaving(key, kept.running, latest, { connectedRef, ownsRef });
+  const { restored, setRestored } = useTakeBack(key, kept.client, latest, { connectedRef, ownsRef });
+  useSaving(key, kept.chat, latest, { connectedRef, ownsRef });
   const forget = useCallback(() => {
     if (key && ownsRef.current) {
       forgetSaved(key);
     }
   }, [key]);
-  return { restored, forget };
+
+  const saveConversation = useCallback(() => {
+    const current = latest.current;
+    const saved = key && !current.left.current && snapshot(current);
+    return saved ? storedText(saved) : null;
+  }, [key]);
+
+  const restoreConversation = useCallback((text: string) => {
+    const current = latest.current;
+    const { state } = current.client;
+    if (!key || current.left.current || current.chat.abortRef.current || state.status !== 'connected') {
+      return false;
+    }
+    const saved = parseConversation(text);
+    if (!saved || !belongsTo(saved, state.account ?? null)) {
+      return false;
+    }
+    putBack(saved, current, 'replace');
+    // A pending settledState must not prepend the tab's conversation after the site chose one.
+    connectedRef.current = true;
+    setRestored(true);
+    return true;
+  }, [key, setRestored]);
+
+  return { restored, forget, saveConversation, restoreConversation };
 }

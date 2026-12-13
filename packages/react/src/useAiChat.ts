@@ -7,11 +7,11 @@
 // the visitor attached, which reach the model as the account that answers reads them, and the images the site's
 // tools return reach a model that reads them unless the site sets `toolImages: false`. With `approval`, a call shows
 // its card in the turn's tool activity, which the site answers with `decide` (chatApproval.ts). The conversation is
-// kept for the rest of the tab's visit, so the next page of the site takes it back (savedConversation.ts). The kinds
-// of call the visitor approved and the classifier's blocks are kept until `reset` or the next page.
+// kept for the rest of the tab's visit. The site can also keep its own copy with `saveConversation` and take it back
+// with `restoreConversation`. Starting or restoring a conversation clears the approvals and the classifier's blocks.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { RefObject } from 'react';
+import type { RefObject, SetStateAction } from 'react';
 import { createApprovalMemory, createChatGuard } from '@tensorpass/aiconnect';
 import type {
   ApprovalAnswer, ApprovalMemory, ApprovalSetting, ChatGuard, ChatMessage, GuardPolicy, ToolCall, ToolSource,
@@ -107,17 +107,24 @@ function useChatState(system: string) {
   const abortRef = useRef<AbortController | null>(null);
   const activeGuardRef = useRef<ChatGuard | null>(null);
   const [guard, setGuard] = useState<ChatGuard | null>(null);
-  const [turns, setTurns] = useState<ChatTurn[]>([]);
+  const [turns, showTurns] = useState<ChatTurn[]>([]);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<AnswerFailure | null>(null);
   const approvalMemoryRef = useRef<ApprovalMemory>(createApprovalMemory());
+  // A site can save right after awaiting send, before React renders the final turn. Keep it in step with the
+  // transcript, which the run also writes synchronously.
+  const turnsRef = useRef<ChatTurn[]>([]);
+  const setTurns = useCallback((change: SetStateAction<ChatTurn[]>) => {
+    turnsRef.current = typeof change === 'function' ? change(turnsRef.current) : change;
+    showTurns(turnsRef.current);
+  }, []);
   return {
     transcriptRef, abortRef, activeGuardRef, approvalMemoryRef, guard, setGuard, turns, setTurns, busy, setBusy,
-    failure, setFailure,
+    turnsRef, failure, setFailure,
   };
 }
 
-type ChatState = ReturnType<typeof useChatState>;
+export type ChatState = ReturnType<typeof useChatState>;
 
 // The context of a run on the connection, read when the run starts, with the conversation's guard. A blocked call
 // the visitor allows anyway runs on the connection of that moment, unless an answer runs or the chat left the page.
@@ -154,8 +161,7 @@ export function useChatKeptUnder(options: UseAiChatOptions, key: string | null) 
   const { turns, busy } = chat;
   const stop = useCallback(() => abortRef.current?.abort(), [abortRef]);
   const left = useLeftPage(stop);
-  const { restored, forget } = useKeptConversation({ key, client, system, guards, transcript: transcriptRef,
-    activeGuard: activeGuardRef, setGuard, setTurns, running: { turns, busy } });
+  const { forget, ...conversation } = useKeptConversation({ key, client, system, guards, chat, left });
   const contextOf = useRunContext(options, chat, left);
 
   // The session is read from the client when the question is sent, so a question kept while the
@@ -200,8 +206,7 @@ export function useChatKeptUnder(options: UseAiChatOptions, key: string | null) 
     reads: (state.status === 'connected' ? state.reads : undefined) ?? UNKNOWN_READS,
     dictation: (state.status === 'connected' ? state.dictation : undefined) ?? null,
     linkAllowed: chat.guard?.linkAllowed ?? NO_LINKS,
-    // The page took back the conversation an earlier page kept.
-    restored,
+    ...conversation,
   };
 }
 

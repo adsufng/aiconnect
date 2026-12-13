@@ -21,7 +21,7 @@ export function AiChatPanel({ ref, ...props }: AiChatPanelProps) {
   const {
     open, show, close, toggle, layerRef, fieldRef, launcherRef, titleId, layerId,
   } = useOverlay(props, 'phone', { key: chat.keptAs, restored: chat.restored });
-  useModuleHandle(ref, chat.ask, show);
+  useModuleHandle(ref, chat, show);
   const title = props.title ?? moduleMessages.title;
   return (
     <>

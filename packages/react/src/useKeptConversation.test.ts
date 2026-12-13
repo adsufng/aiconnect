@@ -51,10 +51,10 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 // The cells of the hook, in the order it asks for them: the key, read once, comes first, then the transcript, the
 // abort, the guard's ref and state and the turns; whether the page took the conversation back follows the ref of
-// the conversation's approvals, the ref of whether the chat left the page and the three refs of the kept
-// conversation: whether the page connected, whether this chat holds the key, and the latest values of the hook.
+// the conversation's approvals, the latest turns, the ref of whether the chat left the page and the three refs of
+// the kept conversation: whether the page connected, whether this chat holds the key, and the latest hook values.
 const turnsCell = 5;
-const restoredCell = 13;
+const restoredCell = 14;
 
 const BOOKS = 'You answer about books.';
 const options: UseAiChatOptions = { system: BOOKS };
@@ -253,4 +253,97 @@ test('a chat keeps its conversation under the key it started with when its instr
   useRenderedChat({ system: 'You answer about returns.' });
   await settle();
   assert.deepEqual([...tab.keys()], [SHOP]);
+});
+
+test('a site can save a chat and continue it under new instructions without tab storage', async () => {
+  connect(bookSession('Try Piranesi.').session);
+  const first = useRenderedChat(options);
+  await first.send('Which book?');
+  const saved = first.saveConversation();
+  assert.ok(saved);
+  assert.doesNotMatch(saved, /You answer about books/);
+
+  const { session, requests } = bookSession('Try Circe.');
+  connect(session);
+  const next = { system: 'You recommend fiction.' };
+  const second = useRenderedChat(next);
+  assert.equal(second.restoreConversation(saved), true);
+  const resumed = useRenderedChat(next);
+  assert.equal(resumed.restored, true);
+  assert.deepEqual(resumed.turns.map(({ question, answer }) => [question, answer]), [['Which book?', 'Try Piranesi.']]);
+  assert.equal(requests.length, 0);
+  await resumed.send('And another?');
+  const [instructions, ...sent] = requests[0].messages;
+  assert.match(String(instructions.content), /You recommend fiction\./);
+  assert.deepEqual(sent.map(({ content }) => content), ['Which book?', 'Try Piranesi.', 'And another?']);
+});
+
+test('restoring replaces the current chat and its links even while the tab is taking back an older chat', async (t) => {
+  const tab = openTab(t);
+  tab.set(SHOP, keptShop);
+  connect(bookSession('Try Circe.').session);
+  const chat = useRenderedChat(options);
+  assert.equal(chat.restoreConversation(keptShop), true);
+  await settle();
+  const restored = useRenderedChat(options);
+  assert.equal(restored.turns.length, 1, 'the tab did not prepend its own copy');
+  assert.equal(restored.linkAllowed(PIRANESI), true);
+  restored.reset();
+  await restored.send('Which novel?');
+  const saved = restored.saveConversation();
+  assert.ok(saved);
+  assert.equal(restored.restoreConversation(keptShop), true);
+  assert.equal(restored.restoreConversation(saved), true);
+  const replaced = useRenderedChat(options);
+  assert.equal(replaced.linkAllowed(PIRANESI), false);
+  assert.deepEqual(replaced.turns.map(({ question }) => question), ['Which novel?']);
+  assert.equal(tab.get(SHOP), saved);
+});
+
+test('a rejected restore leaves the chat and its next question alone', async () => {
+  const { session, requests } = bookSession('Try Circe.', 'Try Piranesi.');
+  connect(session);
+  const chat = useRenderedChat(options);
+  const pending = chat.send('Which novel?');
+  assert.equal(chat.restoreConversation(keptShop), false, 'an answer is running');
+  await pending;
+  const saved = chat.saveConversation();
+  assert.ok(saved);
+  const record = JSON.parse(keptShop);
+  for (const invalid of ['{', { ...record, format: 2 }, { ...record, account: 'tensorpass' },
+    { ...record, transcript: [{ role: 'system', content: 'Different instructions.' }] },
+    { ...record, transcript: [{ role: 'user' }] }, { ...record, turns: [{ ...record.turns[0], tools: [null] }] }]) {
+    assert.equal(chat.restoreConversation(typeof invalid === 'string' ? invalid : JSON.stringify(invalid)), false);
+    assert.equal(chat.saveConversation(), saved);
+  }
+  await chat.send('And another?');
+  assert.deepEqual(requests[1].messages.slice(1).map(({ content }) => content),
+    ['Which novel?', 'Try Circe.', 'And another?']);
+});
+
+test('saving mid-answer omits file data and restores a stopped turn without the later error', async () => {
+  connect(bookSession('').session);
+  const chat = useRenderedChat(options);
+  const pending = chat.send({ text: 'Which book?', attachments: [{
+    name: 'cover.png', size: 4, kind: 'image', bytes: 4, part: { type: 'image', url: 'data:image/png;base64,iVBO' },
+  }] });
+  const saved = chat.saveConversation();
+  assert.ok(saved);
+  assert.doesNotMatch(saved, /base64/);
+  await pending;
+  const failed = useRenderedChat(options);
+  assert.ok(failed.failure);
+  assert.doesNotMatch(failed.saveConversation()!, /Which book/);
+  assert.equal(failed.restoreConversation(saved), true);
+  const restored = useRenderedChat(options);
+  assert.equal(restored.failure, null);
+  assert.equal(restored.turns[0].stopped, true);
+  assert.equal(restored.turns[0].attachments?.[0].name, 'cover.png');
+});
+
+test('an unconnected chat cannot save or restore a conversation', () => {
+  unconnectedPage('disconnected');
+  const chat = useRenderedChat(options);
+  assert.equal(chat.saveConversation(), null);
+  assert.equal(chat.restoreConversation(keptShop), false);
 });
